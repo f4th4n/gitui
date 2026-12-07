@@ -3,12 +3,13 @@ use super::{
 		filetree::{FileTreeItem, FileTreeItemKind},
 		statustree::{MoveSelection, StatusTree},
 	},
-	CommandBlocking, DrawableComponent,
+	CommandBlocking, Direction, DrawableComponent,
 };
 use crate::{
 	app::Environment,
 	components::{CommandInfo, Component, EventState},
 	keys::{key_match, SharedKeyConfig},
+	mouse,
 	popups::{BlameFileOpen, FileRevOpen},
 	queue::{InternalEvent, NeedsUpdate, Queue, StackablePopupOpen},
 	strings::{self, order},
@@ -35,6 +36,8 @@ pub struct StatusTreeComponent {
 	theme: SharedTheme,
 	key_config: SharedKeyConfig,
 	scroll_top: Cell<usize>,
+	// last drawn area, to know if the mouse is over us
+	area: Cell<Rect>,
 	visible: bool,
 	revision: Option<CommitId>,
 }
@@ -52,6 +55,7 @@ impl StatusTreeComponent {
 			theme: env.theme.clone(),
 			key_config: env.key_config.clone(),
 			scroll_top: Cell::new(0),
+			area: Cell::new(Rect::default()),
 			pending: true,
 			visible: false,
 			revision: None,
@@ -136,6 +140,57 @@ impl StatusTreeComponent {
 		}
 
 		changed
+	}
+
+	/// cursor row and total rows, counted like `draw` does
+	/// (hidden and folded items are not counted)
+	fn view_rows(&self) -> (usize, usize) {
+		let (infos, selection_offset, selection_offset_visible) =
+			self.build_vec_text_draw_info_for_drawing();
+
+		let select = self
+			.tree
+			.selection
+			.map(|idx| idx.saturating_sub(selection_offset))
+			.unwrap_or_default();
+		let row = select.saturating_sub(selection_offset_visible);
+		let total = infos.iter().filter(|i| i.visible).count();
+
+		(row, total)
+	}
+
+	/// mouse wheel: move the view, keep the cursor on screen
+	fn scroll_view(&mut self, dir: Direction) {
+		let height = self.tree.window_height.get().unwrap_or(0);
+		if height == 0 {
+			return;
+		}
+
+		let (_, total) = self.view_rows();
+		let top = mouse::scroll_top(
+			self.scroll_top.get(),
+			dir,
+			mouse::scroll_lines(),
+			total.saturating_sub(height),
+		);
+		self.scroll_top.set(top);
+
+		// push the cursor one item at a time until it is on screen.
+		// the loop limit is only a guard, it should end much sooner.
+		for _ in 0..=total {
+			let (row, _) = self.view_rows();
+			let step = if row < top {
+				MoveSelection::Down
+			} else if row >= top + height {
+				MoveSelection::Up
+			} else {
+				break;
+			};
+
+			if !self.move_selection(step) {
+				break;
+			}
+		}
 	}
 
 	const fn item_status_char(item_type: StatusItemType) -> char {
@@ -343,6 +398,8 @@ impl DrawableComponent for StatusTreeComponent {
 			return Ok(());
 		}
 
+		self.area.set(r);
+
 		if self.pending {
 			let items = vec![Span::styled(
 				Cow::from(strings::loading_text(&self.key_config)),
@@ -472,6 +529,13 @@ impl Component for StatusTreeComponent {
 	}
 
 	fn event(&mut self, ev: &Event) -> Result<EventState> {
+		if self.visible && !self.pending {
+			if let Some(dir) = mouse::wheel_in(ev, self.area.get()) {
+				self.scroll_view(dir);
+				return Ok(EventState::Consumed);
+			}
+		}
+
 		if self.focused {
 			if let Event::Key(e) = ev {
 				return if key_match(e, self.key_config.keys.blame) {

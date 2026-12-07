@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+* opt-in mouse wheel scrolling for diff, file lists and commit log, turned on with `mouse: true` in new `config.ron` (lines per step set by `mouse_scroll_lines`, default `3`); when on, terminal text selection needs Shift+drag
+
 ### Changed
 * status tab: diff pane is now 70% wide (file panes 30%)
 

@@ -3,9 +3,11 @@ use crate::{
 	app::Environment,
 	components::{
 		utils::string_width_align, CommandBlocking, CommandInfo,
-		Component, DrawableComponent, EventState, ScrollType,
+		Component, Direction, DrawableComponent, EventState,
+		ScrollType,
 	},
 	keys::{key_match, SharedKeyConfig},
+	mouse,
 	queue::{InternalEvent, Queue},
 	strings::{self, symbol},
 	try_or_popup,
@@ -55,6 +57,8 @@ pub struct CommitList {
 	remote_branches: BTreeMap<CommitId, Vec<BranchInfo>>,
 	current_size: Cell<Option<(u16, u16)>>,
 	scroll_top: Cell<usize>,
+	// last drawn area, to know if the mouse is over us
+	area: Cell<Rect>,
 	theme: SharedTheme,
 	queue: Queue,
 	key_config: SharedKeyConfig,
@@ -77,6 +81,7 @@ impl CommitList {
 			remote_branches: BTreeMap::default(),
 			current_size: Cell::new(None),
 			scroll_top: Cell::new(0),
+			area: Cell::new(Rect::default()),
 			theme: env.theme.clone(),
 			queue: env.queue.clone(),
 			key_config: env.key_config.clone(),
@@ -354,7 +359,8 @@ impl CommitList {
 		self.update_scroll_speed();
 
 		#[allow(clippy::cast_possible_truncation)]
-		let speed_int = usize::try_from(self.scroll_state.1 as i64)?.max(1);
+		let speed_int =
+			usize::try_from(self.scroll_state.1 as i64)?.max(1);
 
 		let page_offset = usize::from(
 			self.current_size.get().unwrap_or_default().1,
@@ -385,6 +391,52 @@ impl CommitList {
 		self.selection = new_selection;
 
 		Ok(needs_update)
+	}
+
+	/// mouse wheel: move the view, keep the cursor on screen.
+	/// returns true if the selection changed.
+	fn scroll_view(&mut self, dir: Direction) -> Result<bool> {
+		let lines = mouse::scroll_lines();
+
+		// in search mode the cursor jumps between matches,
+		// so just move the cursor like the arrow keys do
+		if self.items.highlighting() {
+			let step = match dir {
+				Direction::Up => ScrollType::Up,
+				Direction::Down => ScrollType::Down,
+			};
+			let mut changed = false;
+			for _ in 0..lines {
+				changed |= self.move_selection_highlighting(step)?;
+			}
+			return Ok(changed);
+		}
+
+		let height =
+			usize::from(self.current_size().unwrap_or_default().1);
+		if height == 0 {
+			return Ok(false);
+		}
+
+		// `scroll_top` is relative to the loaded items,
+		// so work with absolute rows here
+		let offset = self.items.index_offset();
+		let max_top = self.commits.len().saturating_sub(height);
+		let top = mouse::scroll_top(
+			self.scroll_top.get() + offset,
+			dir,
+			lines,
+			max_top,
+		);
+		self.scroll_top.set(top.saturating_sub(offset));
+
+		let new_selection =
+			mouse::clamp_selection(self.selection, top, height)
+				.min(self.selection_max());
+		let changed = new_selection != self.selection;
+		self.selection = new_selection;
+
+		Ok(changed)
 	}
 
 	fn mark(&mut self) {
@@ -760,11 +812,24 @@ impl CommitList {
 			);
 
 			if let Ok(commits) = commits {
+				let old_offset = self.items.index_offset_raw();
+
 				self.items.set_items(
 					want_min,
 					commits,
 					self.highlights.as_ref(),
 				);
+
+				// `scroll_top` is relative to the loaded items.
+				// keep the same rows on screen after a reload.
+				if let (Some(old), Some(new)) =
+					(old_offset, self.items.index_offset_raw())
+				{
+					self.scroll_top.set(
+						(self.scroll_top.get() + old)
+							.saturating_sub(new),
+					);
+				}
 			}
 		}
 	}
@@ -777,6 +842,7 @@ impl DrawableComponent for CommitList {
 			area.height.saturating_sub(2),
 		);
 		self.current_size.set(Some(current_size));
+		self.area.set(area);
 
 		let height_in_lines = current_size.1 as usize;
 		let selection = self.relative_selection();
@@ -829,6 +895,12 @@ impl DrawableComponent for CommitList {
 
 impl Component for CommitList {
 	fn event(&mut self, ev: &Event) -> Result<EventState> {
+		if let Some(dir) = mouse::wheel_in(ev, self.area.get()) {
+			self.scroll_view(dir)?;
+			// always consumed, so the parent reloads data and redraws
+			return Ok(EventState::Consumed);
+		}
+
 		if let Event::Key(k) = ev {
 			let selection_changed =
 				if key_match(k, self.key_config.keys.move_up) {
@@ -912,6 +984,7 @@ mod tests {
 				commits: IndexSet::default(),
 				marked: Vec::default(),
 				scroll_top: Cell::default(),
+				area: Cell::default(),
 				local_branches: BTreeMap::default(),
 				remote_branches: BTreeMap::default(),
 				theme: SharedTheme::default(),
