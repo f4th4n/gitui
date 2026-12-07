@@ -39,6 +39,26 @@ enum Focus {
 	Stage,
 }
 
+/// Width of the file panes (unstaged + staged) in percent
+const FILES_WIDTH_PERCENT: u16 = 30;
+/// Width of the diff pane in percent
+const DIFF_WIDTH_PERCENT: u16 = 70;
+
+/// Split between file panes and diff pane.
+/// When the diff has focus it takes the full width.
+const fn status_split_constraints(
+	focus_on_diff: bool,
+) -> [Constraint; 2] {
+	if focus_on_diff {
+		[Constraint::Percentage(0), Constraint::Percentage(100)]
+	} else {
+		[
+			Constraint::Percentage(FILES_WIDTH_PERCENT),
+			Constraint::Percentage(DIFF_WIDTH_PERCENT),
+		]
+	}
+}
+
 /// focus can toggle between workdir and stage
 impl Focus {
 	const fn toggled_focus(&self) -> Self {
@@ -104,20 +124,9 @@ impl DrawableComponent for Status {
 
 		let chunks = Layout::default()
 			.direction(Direction::Horizontal)
-			.constraints(
-				if self.focus == Focus::Diff {
-					[
-						Constraint::Percentage(0),
-						Constraint::Percentage(100),
-					]
-				} else {
-					[
-						Constraint::Percentage(50),
-						Constraint::Percentage(50),
-					]
-				}
-				.as_ref(),
-			)
+			.constraints(status_split_constraints(
+				self.focus == Focus::Diff,
+			))
 			.split(rects[0]);
 
 		let left_chunks = Layout::default()
@@ -976,5 +985,44 @@ impl Component for Status {
 		self.update()?;
 
 		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use ratatui::layout::Rect;
+
+	// Split a fake screen and return (files width, diff width)
+	fn split_widths(focus_on_diff: bool, width: u16) -> (u16, u16) {
+		let chunks = Layout::default()
+			.direction(Direction::Horizontal)
+			.constraints(status_split_constraints(focus_on_diff))
+			.split(Rect::new(0, 0, width, 10));
+		(chunks[0].width, chunks[1].width)
+	}
+
+	#[test]
+	fn test_split_files_focused_is_30_70() {
+		assert_eq!(split_widths(false, 100), (30, 70));
+	}
+
+	#[test]
+	fn test_split_diff_focused_is_0_100() {
+		assert_eq!(split_widths(true, 100), (0, 100));
+	}
+
+	#[test]
+	fn test_split_files_focused_odd_width_fills_all() {
+		let (files, diff) = split_widths(false, 191);
+		assert_eq!(files + diff, 191);
+		assert!(diff > files * 2);
+	}
+
+	#[test]
+	fn test_split_narrow_width_fills_all() {
+		let (files, diff) = split_widths(false, 40);
+		assert_eq!(files + diff, 40);
+		assert!(files > 0);
 	}
 }
