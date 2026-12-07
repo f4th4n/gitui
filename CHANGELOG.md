@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+* status tab: diff pane is now 70% wide (file panes 30%)
+
 ## [0.28.1] - 2026-03-21
 
 ### Changed
