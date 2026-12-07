@@ -193,6 +193,66 @@ impl StatusTreeComponent {
 		}
 	}
 
+	/// tree index of the item drawn on screen row `row`, if any
+	fn item_at_row(&self, row: u16) -> Option<usize> {
+		// first list row is below the top border
+		let first = self.area.get().y.saturating_add(1);
+		let offset = usize::from(row.checked_sub(first)?);
+		let height = self.tree.window_height.get().unwrap_or(0);
+		if offset >= height {
+			return None;
+		}
+
+		// count rows like `draw` does: skip hidden items
+		let (infos, _, _) =
+			self.build_vec_text_draw_info_for_drawing();
+		infos
+			.iter()
+			.filter(|i| i.visible)
+			.nth(self.scroll_top.get() + offset)
+			.map(|i| i.tree_index)
+	}
+
+	/// mouse click: select the item on screen row `row`
+	fn select_at_row(&mut self, row: u16) {
+		let Some(idx) = self.item_at_row(row) else {
+			return;
+		};
+
+		if self.tree.selection != Some(idx) {
+			self.tree.selection = Some(idx);
+			self.queue.push(InternalEvent::Update(NeedsUpdate::DIFF));
+		}
+	}
+
+	/// handle wheel and click over this list.
+	/// returns true if the event was used.
+	fn mouse_event(&mut self, ev: &Event) -> bool {
+		if !self.visible || self.pending {
+			return false;
+		}
+
+		let area = self.area.get();
+		if let Some(dir) = mouse::wheel_in(ev, area) {
+			self.scroll_view(dir);
+			true
+		} else if let Some(pos) = mouse::left_click_in(ev, area) {
+			self.select_at_row(pos.y);
+			true
+		} else {
+			false
+		}
+	}
+
+	/// last drawn area, or an empty one if we are hidden
+	pub fn area(&self) -> Rect {
+		if self.visible {
+			self.area.get()
+		} else {
+			Rect::default()
+		}
+	}
+
 	const fn item_status_char(item_type: StatusItemType) -> char {
 		match item_type {
 			StatusItemType::Modified => 'M',
@@ -299,6 +359,7 @@ impl StatusTreeComponent {
 			}
 
 			vec_draw_text_info.push(TextDrawInfo {
+				tree_index: index,
 				name: item.info.path.clone(),
 				indent: item.info.indent,
 				visible: item.info.visible,
@@ -386,6 +447,8 @@ impl StatusTreeComponent {
 
 /// Used for drawing the `FileTreeComponent`
 struct TextDrawInfo<'a> {
+	// index of this item in the tree (first one if folded up)
+	tree_index: usize,
 	name: String,
 	indent: u8,
 	visible: bool,
@@ -529,11 +592,8 @@ impl Component for StatusTreeComponent {
 	}
 
 	fn event(&mut self, ev: &Event) -> Result<EventState> {
-		if self.visible && !self.pending {
-			if let Some(dir) = mouse::wheel_in(ev, self.area.get()) {
-				self.scroll_view(dir);
-				return Ok(EventState::Consumed);
-			}
+		if self.mouse_event(ev) {
+			return Ok(EventState::Consumed);
 		}
 
 		if self.focused {
@@ -743,5 +803,133 @@ mod tests {
 			.expect("Draw failed");
 
 		assert_eq!(ftc.scroll_top.get(), 0); // should still be at top
+	}
+
+	/// tree with `items`, shown and drawn in `area`
+	fn drawn_tree(items: &[&str], area: Rect) -> StatusTreeComponent {
+		let mut ftc = StatusTreeComponent::new(
+			&Environment::test_env(),
+			"title",
+			true,
+		);
+		ftc.update(&string_vec_to_status(items))
+			.expect("Updating FileTreeComponent failed");
+		ftc.show().expect("show failed");
+		draw(&ftc, area);
+		ftc
+	}
+
+	fn draw(ftc: &StatusTreeComponent, area: Rect) {
+		let test_backend =
+			ratatui::backend::TestBackend::new(100, 100);
+		let mut terminal = ratatui::Terminal::new(test_backend)
+			.expect("Unable to set up terminal");
+		ftc.draw(&mut terminal.get_frame(), area)
+			.expect("Draw failed");
+	}
+
+	fn click(ftc: &mut StatusTreeComponent, row: u16) -> EventState {
+		use crossterm::event::{
+			KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+		};
+
+		let ev = Event::Mouse(MouseEvent {
+			kind: MouseEventKind::Down(MouseButton::Left),
+			column: 2,
+			row,
+			modifiers: KeyModifiers::NONE,
+		});
+		ftc.event(&ev).expect("event failed")
+	}
+
+	#[test]
+	fn test_click_selects_row() {
+		let mut ftc =
+			drawn_tree(&["a", "b", "c"], Rect::new(0, 10, 30, 10));
+
+		// row 10 is the top border, so row 12 is the 2nd item
+		assert!(click(&mut ftc, 12).is_consumed());
+		assert_eq!(ftc.tree.selection, Some(1));
+
+		assert!(click(&mut ftc, 13).is_consumed());
+		assert_eq!(ftc.tree.selection, Some(2));
+	}
+
+	#[test]
+	fn test_click_on_border_or_empty_keeps_selection() {
+		let mut ftc =
+			drawn_tree(&["a", "b", "c"], Rect::new(0, 10, 30, 10));
+		ftc.move_selection(MoveSelection::Down);
+
+		// top border, empty row below items, bottom border
+		for row in [10, 15, 19] {
+			assert!(click(&mut ftc, row).is_consumed());
+			assert_eq!(ftc.tree.selection, Some(1));
+		}
+
+		// outside the list: not ours
+		assert!(!click(&mut ftc, 25).is_consumed());
+		assert_eq!(ftc.tree.selection, Some(1));
+	}
+
+	#[test]
+	fn test_click_with_scroll() {
+		let names: Vec<String> =
+			(0..20).map(|i| format!("f{i:02}")).collect();
+		let names: Vec<&str> =
+			names.iter().map(String::as_str).collect();
+
+		// 5 rows inside the border
+		let area = Rect::new(0, 0, 30, 7);
+		let mut ftc = drawn_tree(&names, area);
+		ftc.move_selection(MoveSelection::End);
+		draw(&ftc, area);
+		assert_eq!(ftc.scroll_top.get(), 15);
+
+		click(&mut ftc, 1);
+		assert_eq!(ftc.tree.selection, Some(15));
+	}
+
+	#[test]
+	fn test_click_skips_collapsed_items() {
+		//0 a/
+		//1   b/   (collapsed, so b1 and b2 are hidden)
+		//2     b1
+		//3     b2
+		//4   c/
+		//5     c1
+		let area = Rect::new(0, 0, 30, 10);
+		let mut ftc =
+			drawn_tree(&["a/b/b1", "a/b/b2", "a/c/c1"], area);
+		ftc.move_selection(MoveSelection::Down); // Move to b/
+		ftc.move_selection(MoveSelection::Left); // Fold b/
+		draw(&ftc, area);
+
+		// rows on screen: a/, b/, c/, c1
+		click(&mut ftc, 3);
+		assert_eq!(ftc.tree.selection, Some(4));
+		click(&mut ftc, 4);
+		assert_eq!(ftc.tree.selection, Some(5));
+	}
+
+	#[test]
+	fn test_click_on_folded_up_folder() {
+		//0 a/b/   (a and b are shown on one row)
+		//2     b1
+		//3 c/
+		//4   d1
+		//5   d2
+		let mut ftc = drawn_tree(
+			&["a/b/b1", "c/d1", "c/d2"],
+			Rect::new(0, 0, 30, 10),
+		);
+		ftc.move_selection(MoveSelection::End);
+
+		click(&mut ftc, 1);
+		assert_eq!(ftc.tree.selection, Some(0));
+		click(&mut ftc, 2);
+		assert_eq!(ftc.tree.selection, Some(2));
+		click(&mut ftc, 3);
+		assert_eq!(ftc.tree.selection, Some(3));
 	}
 }

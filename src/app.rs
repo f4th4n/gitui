@@ -585,9 +585,10 @@ impl App {
 
 	/// send `ev` to the popups and tabs, stop at the first one that uses it
 	fn pump_event(&mut self, ev: &Event) -> Result<EventState> {
-		if mouse::is_wheel(ev) && self.any_popup_visible() {
-			// while a popup is open the wheel must not scroll the tab
-			// below it. tabs are last in `components_mut`, so drop them.
+		if mouse::is_mouse(ev) && self.any_popup_visible() {
+			// while a popup is open the mouse must not scroll or click
+			// the tab below it. tabs are last in `components_mut`,
+			// so drop them.
 			let tabs = self.get_tabs().len();
 			let mut popups = self.components_mut();
 			popups.truncate(popups.len().saturating_sub(tabs));

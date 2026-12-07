@@ -71,6 +71,11 @@ impl ChangesComponent {
 		self.files.is_empty()
 	}
 
+	/// last drawn area of the file list
+	pub fn area(&self) -> Rect {
+		self.files.area()
+	}
+
 	///
 	pub fn is_file_selected(&self) -> bool {
 		self.files.is_file_selected()

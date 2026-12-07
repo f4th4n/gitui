@@ -1,15 +1,15 @@
-//! mouse wheel support.
+//! mouse wheel and click support.
 //!
 //! when turned on in `config.ron`, gitui asks the terminal for mouse
 //! events, so the wheel moves the view instead of the terminal sending
-//! arrow keys. the down side: normal text select in the terminal then
+//! arrow keys, and a left click can select an item. the down side: normal text select in the terminal then
 //! needs shift+drag.
 
 use crate::{components::Direction, config::Config};
 use anyhow::Result;
 use crossterm::{
 	event::{
-		DisableMouseCapture, EnableMouseCapture, Event,
+		DisableMouseCapture, EnableMouseCapture, Event, MouseButton,
 		MouseEventKind,
 	},
 	ExecutableCommand,
@@ -51,12 +51,14 @@ pub fn stop_capture() -> Result<()> {
 }
 
 /// true for events we want to keep: all non-mouse events, and
-/// wheel up/down when mouse is turned on.
-/// all other mouse events (move, click, drag) are dropped.
+/// wheel up/down and left press when mouse is turned on.
+/// all other mouse events (move, release, drag, other buttons)
+/// are dropped.
 pub fn is_wanted(ev: &Event) -> bool {
 	match ev {
 		Event::Mouse(_) => {
-			ENABLED.load(Ordering::Relaxed) && is_wheel(ev)
+			ENABLED.load(Ordering::Relaxed)
+				&& (is_wheel(ev) || is_left_click(ev))
 		}
 		_ => true,
 	}
@@ -76,6 +78,31 @@ pub fn wheel_in(ev: &Event, area: Rect) -> Option<Direction> {
 	};
 
 	area.contains(Position::new(m.column, m.row)).then_some(dir)
+}
+
+/// if `ev` is a left press with the pointer inside `area`,
+/// return where the pointer is (screen position)
+pub fn left_click_in(ev: &Event, area: Rect) -> Option<Position> {
+	let Event::Mouse(m) = ev else {
+		return None;
+	};
+
+	let pos = Position::new(m.column, m.row);
+	(is_left_click(ev) && area.contains(pos)).then_some(pos)
+}
+
+/// true if `ev` is a left press (anywhere on screen)
+const fn is_left_click(ev: &Event) -> bool {
+	matches!(
+		ev,
+		Event::Mouse(m)
+			if matches!(m.kind, MouseEventKind::Down(MouseButton::Left))
+	)
+}
+
+/// true if `ev` is any mouse event
+pub const fn is_mouse(ev: &Event) -> bool {
+	matches!(ev, Event::Mouse(_))
 }
 
 /// true if `ev` is a wheel step (anywhere on screen)
@@ -150,6 +177,38 @@ mod tests {
 		assert_eq!(wheel_in(&ev, area), None);
 		assert!(!is_wanted(&ev));
 		assert!(!is_wheel(&ev));
+	}
+
+	#[test]
+	fn test_left_click_in_area() {
+		let area = Rect::new(10, 10, 5, 5);
+		let ev =
+			mouse(MouseEventKind::Down(MouseButton::Left), 12, 13);
+		assert_eq!(
+			left_click_in(&ev, area),
+			Some(Position::new(12, 13))
+		);
+		assert!(is_mouse(&ev));
+
+		// outside the area
+		let ev =
+			mouse(MouseEventKind::Down(MouseButton::Left), 15, 13);
+		assert_eq!(left_click_in(&ev, area), None);
+	}
+
+	#[test]
+	fn test_other_clicks_ignored() {
+		let area = Rect::new(0, 0, 50, 50);
+		for kind in [
+			MouseEventKind::Down(MouseButton::Right),
+			MouseEventKind::Down(MouseButton::Middle),
+			MouseEventKind::Up(MouseButton::Left),
+			MouseEventKind::Drag(MouseButton::Left),
+		] {
+			let ev = mouse(kind, 1, 1);
+			assert_eq!(left_click_in(&ev, area), None);
+			assert!(!is_left_click(&ev));
+		}
 	}
 
 	#[test]
