@@ -439,6 +439,42 @@ impl CommitList {
 		Ok(changed)
 	}
 
+	/// absolute commit index drawn on screen row `row`, if any
+	fn commit_at_row(&self, row: u16) -> Option<usize> {
+		// first list row is below the top border
+		let first = self.area.get().y.saturating_add(1);
+		let offset = usize::from(row.checked_sub(first)?);
+		let height =
+			usize::from(self.current_size().unwrap_or_default().1);
+		if offset >= height {
+			return None;
+		}
+
+		// rows are drawn from the loaded items, starting at `scroll_top`
+		let entry =
+			self.items.iter().nth(self.scroll_top.get() + offset)?;
+
+		// in search mode only matches can be selected
+		if self.items.highlighting() && !entry.highlighted {
+			return None;
+		}
+
+		self.commits.get_index_of(&entry.id)
+	}
+
+	/// mouse click: select the commit on screen row `row`.
+	/// returns true if the selection changed.
+	fn select_at_row(&mut self, row: u16) -> bool {
+		let Some(idx) = self.commit_at_row(row) else {
+			return false;
+		};
+
+		let changed = idx != self.selection;
+		self.selection = idx;
+		self.set_highlighted_selection_index();
+		changed
+	}
+
 	fn mark(&mut self) {
 		if let Some(e) = self.selected_entry() {
 			let id = e.id;
@@ -901,6 +937,12 @@ impl Component for CommitList {
 			return Ok(EventState::Consumed);
 		}
 
+		if let Some(pos) = mouse::left_click_in(ev, self.area.get()) {
+			self.select_at_row(pos.y);
+			// always consumed, so the click does not reach the tab
+			return Ok(EventState::Consumed);
+		}
+
 		if let Event::Key(k) = ev {
 			let selection_changed =
 				if key_match(k, self.key_config.keys.move_up) {
@@ -1125,6 +1167,140 @@ mod tests {
 				"0000000000000000000000000000000000000005"
 			)))
 		);
+	}
+
+	fn fake_id(idx: usize) -> CommitId {
+		CommitId::from_str_unchecked(&format!("{idx:040}")).unwrap()
+	}
+
+	/// list of `count` commits, loaded from `start`, highlights
+	/// set to `highlights` (search mode), then drawn in `area`
+	fn drawn_list(
+		count: usize,
+		start: usize,
+		selection: usize,
+		highlights: Option<&[usize]>,
+		area: Rect,
+	) -> CommitList {
+		let highlights = highlights.map(|h| {
+			Rc::new(h.iter().map(|i| fake_id(*i)).collect())
+		});
+		let mut items = ItemBatch::default();
+		items.set_items(
+			start,
+			(start..count)
+				.map(|idx| CommitInfo {
+					message: String::default(),
+					time: 0,
+					author: String::default(),
+					id: fake_id(idx),
+				})
+				.collect(),
+			highlights.as_ref(),
+		);
+		let cl = CommitList {
+			items,
+			commits: (0..count).map(fake_id).collect(),
+			selection,
+			highlights,
+			..Default::default()
+		};
+
+		let test_backend =
+			ratatui::backend::TestBackend::new(100, 100);
+		let mut terminal = ratatui::Terminal::new(test_backend)
+			.expect("Unable to set up terminal");
+		cl.draw(&mut terminal.get_frame(), area)
+			.expect("Draw failed");
+		cl
+	}
+
+	fn click(cl: &mut CommitList, row: u16) -> EventState {
+		use crossterm::event::{
+			KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+		};
+
+		let ev = Event::Mouse(MouseEvent {
+			kind: MouseEventKind::Down(MouseButton::Left),
+			column: 2,
+			row,
+			modifiers: KeyModifiers::NONE,
+		});
+		cl.event(&ev).expect("event failed")
+	}
+
+	#[test]
+	fn test_click_selects_row() {
+		// 10 rows of commits between the borders
+		let area = Rect::new(0, 5, 50, 12);
+		let mut cl = drawn_list(30, 0, 0, None, area);
+
+		assert!(click(&mut cl, 6).is_consumed()); // first row
+		assert_eq!(cl.selection, 0);
+
+		click(&mut cl, 9);
+		assert_eq!(cl.selection, 3);
+
+		click(&mut cl, 15); // last row
+		assert_eq!(cl.selection, 9);
+	}
+
+	#[test]
+	fn test_click_on_border_does_nothing() {
+		let area = Rect::new(0, 5, 50, 12);
+		let mut cl = drawn_list(30, 0, 2, None, area);
+
+		click(&mut cl, 5); // top border
+		assert_eq!(cl.selection, 2);
+
+		click(&mut cl, 16); // bottom border
+		assert_eq!(cl.selection, 2);
+	}
+
+	#[test]
+	fn test_click_outside_not_consumed() {
+		let area = Rect::new(0, 5, 50, 12);
+		let mut cl = drawn_list(30, 0, 2, None, area);
+
+		assert!(!click(&mut cl, 20).is_consumed());
+		assert_eq!(cl.selection, 2);
+	}
+
+	#[test]
+	fn test_click_below_last_commit() {
+		// only 3 commits, rest of the list is empty
+		let area = Rect::new(0, 0, 50, 12);
+		let mut cl = drawn_list(3, 0, 1, None, area);
+
+		click(&mut cl, 8);
+		assert_eq!(cl.selection, 1);
+	}
+
+	#[test]
+	fn test_click_when_scrolled() {
+		// items loaded from commit 5, view scrolled to show the
+		// selected commit 25 on the last row
+		let area = Rect::new(0, 0, 50, 12);
+		let mut cl = drawn_list(40, 5, 25, None, area);
+		assert_eq!(cl.scroll_top.get(), 11);
+
+		// first row shows loaded item 11, which is commit 16
+		click(&mut cl, 1);
+		assert_eq!(cl.selection, 16);
+	}
+
+	#[test]
+	fn test_click_in_search_mode() {
+		let area = Rect::new(0, 0, 50, 12);
+		let mut cl = drawn_list(30, 0, 2, Some(&[2, 4]), area);
+
+		// commit 3 does not match the search
+		click(&mut cl, 4);
+		assert_eq!(cl.selection, 2);
+
+		click(&mut cl, 5);
+		assert_eq!(cl.selection, 4);
+		assert_eq!(cl.highlighted_selection, Some(1));
 	}
 
 	#[test]
