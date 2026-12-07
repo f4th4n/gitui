@@ -7,6 +7,7 @@ use crate::{
 	app::Environment,
 	components::{CommandInfo, Component, EventState},
 	keys::{key_match, SharedKeyConfig},
+	mouse,
 	options::SharedOptions,
 	queue::{Action, InternalEvent, NeedsUpdate, Queue, ResetItem},
 	string_utils::tabs_to_spaces,
@@ -110,6 +111,8 @@ pub struct DiffComponent {
 	selection: Selection,
 	selected_hunk: Option<usize>,
 	current_size: Cell<(u16, u16)>,
+	// last drawn area, to know if the mouse is over us
+	area: Cell<Rect>,
 	focused: bool,
 	current: Current,
 	vertical_scroll: VerticalScroll,
@@ -133,6 +136,7 @@ impl DiffComponent {
 			diff: None,
 			longest_line: 0,
 			current_size: Cell::new((0, 0)),
+			area: Cell::new(Rect::default()),
 			selection: Selection::Single(0),
 			vertical_scroll: VerticalScroll::new(),
 			horizontal_scroll: HorizontalScroll::new(),
@@ -259,6 +263,25 @@ impl DiffComponent {
 			self.selection = Selection::Single(new_start);
 			self.selected_hunk =
 				Self::find_selected_hunk(diff, new_start);
+		}
+	}
+
+	/// mouse wheel: move the view, keep the cursor on screen
+	fn scroll_view(&mut self, dir: Direction) {
+		let height = usize::from(self.current_size.get().1);
+		let max_top = self.lines_count().saturating_sub(height);
+		let top = mouse::scroll_top(
+			self.vertical_scroll.get_top(),
+			dir,
+			mouse::scroll_lines(),
+			max_top,
+		);
+		self.vertical_scroll.set_top(top);
+
+		let cur = self.selection.get_end();
+		let new = mouse::clamp_selection(cur, top, height);
+		if new != cur {
+			self.update_selection(new);
 		}
 	}
 
@@ -684,6 +707,7 @@ impl DiffComponent {
 
 impl DrawableComponent for DiffComponent {
 	fn draw(&self, f: &mut Frame, r: Rect) -> Result<()> {
+		self.area.set(r);
 		self.current_size.set((
 			r.width.saturating_sub(2),
 			r.height.saturating_sub(2),
@@ -829,6 +853,11 @@ impl Component for DiffComponent {
 
 	#[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 	fn event(&mut self, ev: &Event) -> Result<EventState> {
+		if let Some(dir) = mouse::wheel_in(ev, self.area.get()) {
+			self.scroll_view(dir);
+			return Ok(EventState::Consumed);
+		}
+
 		if self.focused() {
 			if let Event::Key(e) = ev {
 				return if key_match(e, self.key_config.keys.move_down)

@@ -122,6 +122,11 @@ impl Input {
 						}
 					}
 
+					// only keep mouse wheel events, drop move/click/drag
+					if !crate::mouse::is_wanted(&e) {
+						continue;
+					}
+
 					tx.send(InputEvent::Input(e))?;
 					//Note: right after an input event we might have a reason to stop
 					// polling (external editor opening) so lets do a quick poll until the next input

@@ -5,7 +5,7 @@ use crate::{
 		DrawableComponent, EventState,
 	},
 	keys::SharedKeyConfig,
-	strings,
+	mouse, strings,
 	ui::{self, style::SharedTheme},
 };
 use anyhow::{anyhow, bail, Result};
@@ -61,9 +61,12 @@ impl ExternalEditorPopup {
 			bail!("file not found: {path:?}");
 		}
 
+		// give the mouse back while the editor runs
+		mouse::stop_capture()?;
 		io::stdout().execute(LeaveAlternateScreen)?;
 		defer! {
 			io::stdout().execute(EnterAlternateScreen).expect("reset terminal");
+			mouse::start_capture().expect("reset mouse");
 		}
 
 		let environment_options = ["GIT_EDITOR", "VISUAL", "EDITOR"];

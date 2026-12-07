@@ -23,6 +23,7 @@ const WATCHER_FLAG_ID: &str = "watcher";
 const KEY_BINDINGS_FLAG_ID: &str = "key_bindings";
 const KEY_SYMBOLS_FLAG_ID: &str = "key_symbols";
 const DEFAULT_THEME: &str = "theme.ron";
+const CONFIG_FILE: &str = "config.ron";
 const DEFAULT_GIT_DIR: &str = ".";
 
 #[derive(Clone)]
@@ -33,6 +34,7 @@ pub struct CliArgs {
 	pub notify_watcher: bool,
 	pub key_bindings_path: Option<PathBuf>,
 	pub key_symbols_path: Option<PathBuf>,
+	pub config_path: PathBuf,
 }
 
 pub fn process_cmdline() -> Result<CliArgs> {
@@ -80,6 +82,7 @@ pub fn process_cmdline() -> Result<CliArgs> {
 		)
 	})?;
 	let theme = confpath.join(arg_theme);
+	let config_path = confpath.join(CONFIG_FILE);
 
 	let notify_watcher: bool =
 		*arg_matches.get_one(WATCHER_FLAG_ID).unwrap_or(&false);
@@ -99,6 +102,7 @@ pub fn process_cmdline() -> Result<CliArgs> {
 		notify_watcher,
 		key_bindings_path,
 		key_symbols_path,
+		config_path,
 	})
 }
 

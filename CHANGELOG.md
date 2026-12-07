@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 * support x509 commit signing [[@kaden-l-nelson](https://github.com/kaden-l-nelson)] ([#2514](https://github.com/gitui-org/gitui/issues/2514))
+* opt-in mouse wheel scrolling for diff, file lists and commit log, turned on with `mouse: true` in new `config.ron` (lines per step set by `mouse_scroll_lines`, default `3`); when on, terminal text selection needs Shift+drag
 
 ### Changed
 * use [tombi](https://github.com/tombi-toml/tombi) for all toml file formatting

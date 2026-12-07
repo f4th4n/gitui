@@ -4,10 +4,11 @@ use crate::{
 	cmdbar::CommandBar,
 	components::{
 		command_pump, event_pump, CommandInfo, Component,
-		DrawableComponent, FuzzyFinderTarget,
+		DrawableComponent, EventState, FuzzyFinderTarget,
 	},
 	input::{Input, InputEvent, InputState},
 	keys::{key_match, KeyConfig, SharedKeyConfig},
+	mouse,
 	options::{Options, SharedOptions},
 	popup_stack::PopupStack,
 	popups::{
@@ -313,9 +314,7 @@ impl App {
 
 			let mut flags = NeedsUpdate::empty();
 
-			if event_pump(&ev, self.components_mut().as_mut_slice())?
-				.is_consumed()
-			{
+			if self.pump_event(&ev)?.is_consumed() {
 				flags.insert(NeedsUpdate::COMMANDS);
 			} else if let Event::Key(k) = &ev {
 				let new_flags = if key_match(
@@ -582,6 +581,20 @@ impl App {
 			}
 		}
 		false
+	}
+
+	/// send `ev` to the popups and tabs, stop at the first one that uses it
+	fn pump_event(&mut self, ev: &Event) -> Result<EventState> {
+		if mouse::is_wheel(ev) && self.any_popup_visible() {
+			// while a popup is open the wheel must not scroll the tab
+			// below it. tabs are last in `components_mut`, so drop them.
+			let tabs = self.get_tabs().len();
+			let mut popups = self.components_mut();
+			popups.truncate(popups.len().saturating_sub(tabs));
+			return event_pump(ev, popups.as_mut_slice());
+		}
+
+		event_pump(ev, self.components_mut().as_mut_slice())
 	}
 
 	fn check_hard_exit(&mut self, ev: &Event) -> bool {
@@ -1182,7 +1195,8 @@ impl App {
 			tab_labels.iter().map(Span::width).sum::<usize>()
 				+ tab_labels.len().saturating_sub(1)
 					* (divider.width() + DIVIDER_PAD_SPACES)
-				+ SIDE_PADS + MARGIN_LEFT_AND_RIGHT;
+				+ SIDE_PADS
+				+ MARGIN_LEFT_AND_RIGHT;
 
 		let left_right = Layout::default()
 			.direction(Direction::Horizontal)

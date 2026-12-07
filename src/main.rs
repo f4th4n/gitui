@@ -65,9 +65,11 @@ mod bug_report;
 mod clipboard;
 mod cmdbar;
 mod components;
+mod config;
 mod gitui;
 mod input;
 mod keys;
+mod mouse;
 mod notify_mutex;
 mod options;
 mod popup_stack;
@@ -88,6 +90,7 @@ use anyhow::{anyhow, bail, Result};
 use app::QuitState;
 use asyncgit::{sync::RepoPath, AsyncGitNotification};
 use backtrace::Backtrace;
+use config::Config;
 use crossbeam_channel::{Receiver, Select};
 use crossterm::{
 	terminal::{
@@ -173,6 +176,10 @@ fn main() -> Result<()> {
 	.map_err(|e| log_eprintln!("KeyConfig loading error: {e}"))
 	.unwrap_or_default();
 	let theme = Theme::init(&cliargs.theme);
+	let config = Config::init(&cliargs.config_path)
+		.map_err(|e| log_eprintln!("Config loading error: {e}"))
+		.unwrap_or_default();
+	mouse::init(&config);
 
 	setup_terminal()?;
 	defer! {
@@ -211,6 +218,7 @@ fn main() -> Result<()> {
 					notify_watcher: args.notify_watcher,
 					key_bindings_path: args.key_bindings_path,
 					key_symbols_path: args.key_symbols_path,
+					config_path: args.config_path,
 				}
 			}
 			_ => break,
@@ -238,10 +246,15 @@ fn run_app(
 fn setup_terminal() -> Result<()> {
 	enable_raw_mode()?;
 	io::stdout().execute(EnterAlternateScreen)?;
+	mouse::start_capture()?;
 	Ok(())
 }
 
 fn shutdown_terminal() {
+	if let Err(e) = mouse::stop_capture() {
+		log::error!("stop mouse capture failed:\n{e}");
+	}
+
 	let leave_screen =
 		io::stdout().execute(LeaveAlternateScreen).map(|_f| ());
 

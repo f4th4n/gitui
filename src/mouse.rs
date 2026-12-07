@@ -1,0 +1,171 @@
+//! mouse wheel support.
+//!
+//! when turned on in `config.ron`, gitui asks the terminal for mouse
+//! events, so the wheel moves the view instead of the terminal sending
+//! arrow keys. the down side: normal text select in the terminal then
+//! needs shift+drag.
+
+use crate::{components::Direction, config::Config};
+use anyhow::Result;
+use crossterm::{
+	event::{
+		DisableMouseCapture, EnableMouseCapture, Event,
+		MouseEventKind,
+	},
+	ExecutableCommand,
+};
+use ratatui::layout::{Position, Rect};
+use std::{
+	io,
+	sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+
+static ENABLED: AtomicBool = AtomicBool::new(false);
+static SCROLL_LINES: AtomicUsize = AtomicUsize::new(3);
+
+/// store the mouse settings. call once at start.
+pub fn init(config: &Config) {
+	ENABLED.store(config.mouse, Ordering::Relaxed);
+	SCROLL_LINES.store(config.mouse_scroll_lines, Ordering::Relaxed);
+}
+
+/// lines to move per wheel step
+pub fn scroll_lines() -> usize {
+	SCROLL_LINES.load(Ordering::Relaxed)
+}
+
+/// ask the terminal for mouse events, if mouse is turned on
+pub fn start_capture() -> Result<()> {
+	if ENABLED.load(Ordering::Relaxed) {
+		io::stdout().execute(EnableMouseCapture)?;
+	}
+	Ok(())
+}
+
+/// give the mouse back to the terminal, if mouse is turned on
+pub fn stop_capture() -> Result<()> {
+	if ENABLED.load(Ordering::Relaxed) {
+		io::stdout().execute(DisableMouseCapture)?;
+	}
+	Ok(())
+}
+
+/// true for events we want to keep: all non-mouse events, and
+/// wheel up/down when mouse is turned on.
+/// all other mouse events (move, click, drag) are dropped.
+pub fn is_wanted(ev: &Event) -> bool {
+	match ev {
+		Event::Mouse(_) => {
+			ENABLED.load(Ordering::Relaxed) && is_wheel(ev)
+		}
+		_ => true,
+	}
+}
+
+/// if `ev` is a wheel step with the pointer inside `area`,
+/// return the scroll direction
+pub fn wheel_in(ev: &Event, area: Rect) -> Option<Direction> {
+	let Event::Mouse(m) = ev else {
+		return None;
+	};
+
+	let dir = match m.kind {
+		MouseEventKind::ScrollUp => Direction::Up,
+		MouseEventKind::ScrollDown => Direction::Down,
+		_ => return None,
+	};
+
+	area.contains(Position::new(m.column, m.row)).then_some(dir)
+}
+
+/// true if `ev` is a wheel step (anywhere on screen)
+pub const fn is_wheel(ev: &Event) -> bool {
+	matches!(
+		ev,
+		Event::Mouse(m) if matches!(
+			m.kind,
+			MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+		)
+	)
+}
+
+/// new top line after scrolling `lines` in `dir`, kept in `0..=max_top`
+pub fn scroll_top(
+	top: usize,
+	dir: Direction,
+	lines: usize,
+	max_top: usize,
+) -> usize {
+	match dir {
+		Direction::Up => top.saturating_sub(lines),
+		Direction::Down => top.saturating_add(lines).min(max_top),
+	}
+}
+
+/// keep `selection` inside the view `top..top + height`
+pub fn clamp_selection(
+	selection: usize,
+	top: usize,
+	height: usize,
+) -> usize {
+	let bottom = top.saturating_add(height.saturating_sub(1));
+	selection.clamp(top, bottom.max(top))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crossterm::event::{KeyModifiers, MouseEvent};
+
+	fn mouse(kind: MouseEventKind, column: u16, row: u16) -> Event {
+		Event::Mouse(MouseEvent {
+			kind,
+			column,
+			row,
+			modifiers: KeyModifiers::NONE,
+		})
+	}
+
+	#[test]
+	fn test_wheel_in_area() {
+		let area = Rect::new(10, 10, 5, 5);
+		let ev = mouse(MouseEventKind::ScrollDown, 12, 12);
+		assert_eq!(wheel_in(&ev, area), Some(Direction::Down));
+
+		let ev = mouse(MouseEventKind::ScrollUp, 10, 14);
+		assert_eq!(wheel_in(&ev, area), Some(Direction::Up));
+	}
+
+	#[test]
+	fn test_wheel_outside_area() {
+		let area = Rect::new(10, 10, 5, 5);
+		let ev = mouse(MouseEventKind::ScrollDown, 15, 12);
+		assert_eq!(wheel_in(&ev, area), None);
+	}
+
+	#[test]
+	fn test_not_wheel() {
+		let area = Rect::new(0, 0, 50, 50);
+		let ev = mouse(MouseEventKind::Moved, 1, 1);
+		assert_eq!(wheel_in(&ev, area), None);
+		assert!(!is_wanted(&ev));
+		assert!(!is_wheel(&ev));
+	}
+
+	#[test]
+	fn test_scroll_top() {
+		assert_eq!(scroll_top(5, Direction::Down, 3, 100), 8);
+		assert_eq!(scroll_top(99, Direction::Down, 3, 100), 100);
+		assert_eq!(scroll_top(2, Direction::Up, 3, 100), 0);
+	}
+
+	#[test]
+	fn test_clamp_selection() {
+		// view shows lines 10..20
+		assert_eq!(clamp_selection(5, 10, 10), 10);
+		assert_eq!(clamp_selection(15, 10, 10), 15);
+		assert_eq!(clamp_selection(25, 10, 10), 19);
+		// zero height must not panic
+		assert_eq!(clamp_selection(25, 10, 0), 10);
+	}
+}
