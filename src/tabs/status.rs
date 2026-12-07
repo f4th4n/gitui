@@ -8,6 +8,7 @@ use crate::{
 		FileTreeItemKind,
 	},
 	keys::{key_match, SharedKeyConfig},
+	mouse,
 	options::SharedOptions,
 	queue::{Action, InternalEvent, NeedsUpdate, Queue, ResetItem},
 	strings, try_or_popup,
@@ -336,6 +337,19 @@ impl Status {
 
 	fn is_focus_on_diff(&self) -> bool {
 		self.focus == Focus::Diff
+	}
+
+	/// which file list `ev` left clicks on, if any
+	fn clicked_list(&self, ev: &Event) -> Option<Focus> {
+		if mouse::left_click_in(ev, self.index_wd.area()).is_some() {
+			Some(Focus::WorkDir)
+		} else if mouse::left_click_in(ev, self.index.area())
+			.is_some()
+		{
+			Some(Focus::Stage)
+		} else {
+			None
+		}
 	}
 
 	fn switch_focus(&mut self, f: Focus) -> Result<bool> {
@@ -826,6 +840,12 @@ impl Component for Status {
 		ev: &crossterm::event::Event,
 	) -> Result<EventState> {
 		if self.visible {
+			// a click on a file list moves focus there first,
+			// then the list itself selects the clicked item
+			if let Some(focus) = self.clicked_list(ev) {
+				self.switch_focus(focus)?;
+			}
+
 			if event_pump(ev, self.components_mut().as_mut_slice())?
 				.is_consumed()
 			{
