@@ -266,20 +266,29 @@ impl DiffComponent {
 		}
 	}
 
-	/// mouse wheel: move the view, keep the cursor on screen
+	/// mouse wheel: move the view and the cursor together, so the
+	/// cursor keeps its row on screen
 	fn scroll_view(&mut self, dir: Direction) {
+		let lines = mouse::scroll_lines();
 		let height = usize::from(self.current_size.get().1);
 		let max_top = self.lines_count().saturating_sub(height);
 		let top = mouse::scroll_top(
 			self.vertical_scroll.get_top(),
 			dir,
-			mouse::scroll_lines(),
+			lines,
 			max_top,
 		);
 		self.vertical_scroll.set_top(top);
 
+		// at the ends the view can't move, but the cursor still can
 		let cur = self.selection.get_end();
-		let new = mouse::clamp_selection(cur, top, height);
+		let moved = mouse::shift_selection(
+			cur,
+			dir,
+			lines,
+			self.lines_count().saturating_sub(1),
+		);
+		let new = mouse::clamp_selection(moved, top, height);
 		if new != cur {
 			self.update_selection(new);
 		}

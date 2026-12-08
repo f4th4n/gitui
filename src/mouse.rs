@@ -129,6 +129,20 @@ pub fn scroll_top(
 	}
 }
 
+/// move `selection` by `lines` in `dir`, kept in `0..=max`.
+/// used with `scroll_top` so the cursor keeps its row on screen.
+pub fn shift_selection(
+	selection: usize,
+	dir: Direction,
+	lines: usize,
+	max: usize,
+) -> usize {
+	match dir {
+		Direction::Up => selection.saturating_sub(lines),
+		Direction::Down => selection.saturating_add(lines).min(max),
+	}
+}
+
 /// keep `selection` inside the view `top..top + height`
 pub fn clamp_selection(
 	selection: usize,
@@ -216,6 +230,15 @@ mod tests {
 		assert_eq!(scroll_top(5, Direction::Down, 3, 100), 8);
 		assert_eq!(scroll_top(99, Direction::Down, 3, 100), 100);
 		assert_eq!(scroll_top(2, Direction::Up, 3, 100), 0);
+	}
+
+	#[test]
+	fn test_shift_selection() {
+		assert_eq!(shift_selection(5, Direction::Down, 3, 100), 8);
+		assert_eq!(shift_selection(5, Direction::Up, 3, 100), 2);
+		// stop at the first and last item
+		assert_eq!(shift_selection(1, Direction::Up, 3, 100), 0);
+		assert_eq!(shift_selection(99, Direction::Down, 3, 100), 100);
 	}
 
 	#[test]
