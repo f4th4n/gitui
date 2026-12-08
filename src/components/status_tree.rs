@@ -159,21 +159,36 @@ impl StatusTreeComponent {
 		(row, total)
 	}
 
-	/// mouse wheel: move the view, keep the cursor on screen
+	/// mouse wheel: move the view and the cursor together, so the
+	/// cursor keeps its row on screen
 	fn scroll_view(&mut self, dir: Direction) {
 		let height = self.tree.window_height.get().unwrap_or(0);
 		if height == 0 {
 			return;
 		}
 
+		let lines = mouse::scroll_lines();
 		let (_, total) = self.view_rows();
 		let top = mouse::scroll_top(
 			self.scroll_top.get(),
 			dir,
-			mouse::scroll_lines(),
+			lines,
 			total.saturating_sub(height),
 		);
 		self.scroll_top.set(top);
+
+		// move the cursor by the same lines (one move is one row).
+		// at the ends of the list the view can't move, but the
+		// cursor still can.
+		let step = match dir {
+			Direction::Up => MoveSelection::Up,
+			Direction::Down => MoveSelection::Down,
+		};
+		for _ in 0..lines {
+			if !self.move_selection(step) {
+				break;
+			}
+		}
 
 		// push the cursor one item at a time until it is on screen.
 		// the loop limit is only a guard, it should end much sooner.

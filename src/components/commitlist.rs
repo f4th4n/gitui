@@ -393,8 +393,9 @@ impl CommitList {
 		Ok(needs_update)
 	}
 
-	/// mouse wheel: move the view, keep the cursor on screen.
-	/// returns true if the selection changed.
+	/// mouse wheel: move the view and the cursor together, so the
+	/// cursor keeps its row on screen. returns true if the selection
+	/// changed.
 	fn scroll_view(&mut self, dir: Direction) -> Result<bool> {
 		let lines = mouse::scroll_lines();
 
@@ -430,8 +431,16 @@ impl CommitList {
 		);
 		self.scroll_top.set(top.saturating_sub(offset));
 
+		// move the cursor by the same lines. at the ends of the list
+		// the view can't move, but the cursor still can.
+		let moved = mouse::shift_selection(
+			self.selection,
+			dir,
+			lines,
+			self.selection_max(),
+		);
 		let new_selection =
-			mouse::clamp_selection(self.selection, top, height)
+			mouse::clamp_selection(moved, top, height)
 				.min(self.selection_max());
 		let changed = new_selection != self.selection;
 		self.selection = new_selection;
@@ -1227,6 +1236,60 @@ mod tests {
 			modifiers: KeyModifiers::NONE,
 		});
 		cl.event(&ev).expect("event failed")
+	}
+
+	fn wheel(cl: &mut CommitList, up: bool) {
+		use crossterm::event::{
+			KeyModifiers, MouseEvent, MouseEventKind,
+		};
+
+		let kind = if up {
+			MouseEventKind::ScrollUp
+		} else {
+			MouseEventKind::ScrollDown
+		};
+		let ev = Event::Mouse(MouseEvent {
+			kind,
+			column: 2,
+			row: 3,
+			modifiers: KeyModifiers::NONE,
+		});
+		cl.event(&ev).expect("event failed");
+	}
+
+	#[test]
+	fn test_wheel_keeps_cursor_row() {
+		// 10 rows of commits between the borders
+		let area = Rect::new(0, 0, 50, 12);
+		let mut cl = drawn_list(40, 0, 5, None, area);
+		let lines = mouse::scroll_lines();
+		let row = cl.selection - cl.scroll_top.get();
+
+		wheel(&mut cl, false);
+		assert_eq!(cl.scroll_top.get(), lines);
+		assert_eq!(cl.selection, 5 + lines);
+		assert_eq!(cl.selection - cl.scroll_top.get(), row);
+
+		wheel(&mut cl, true);
+		assert_eq!(cl.scroll_top.get(), 0);
+		assert_eq!(cl.selection, 5);
+	}
+
+	#[test]
+	fn test_wheel_at_end_moves_cursor() {
+		// view already at the top, so only the cursor can move
+		let area = Rect::new(0, 0, 50, 12);
+		let mut cl = drawn_list(40, 0, 1, None, area);
+
+		wheel(&mut cl, true);
+		assert_eq!(cl.scroll_top.get(), 0);
+		assert_eq!(cl.selection, 0);
+
+		// 5 commits fit on screen, view can't move down
+		let mut cl = drawn_list(5, 0, 1, None, area);
+		wheel(&mut cl, false);
+		assert_eq!(cl.scroll_top.get(), 0);
+		assert_eq!(cl.selection, (1 + mouse::scroll_lines()).min(4));
 	}
 
 	#[test]
