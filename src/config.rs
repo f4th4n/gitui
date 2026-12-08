@@ -10,7 +10,8 @@ const DEFAULT_MOUSE_SCROLL_LINES: usize = 3;
 #[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-	/// use real mouse scrolling.
+	/// use real mouse scrolling and click. on by default,
+	/// set `false` to turn off.
 	/// when on, normal text select in the terminal needs shift+drag.
 	pub mouse: bool,
 	/// how many lines one mouse wheel step moves
@@ -20,7 +21,7 @@ pub struct Config {
 impl Default for Config {
 	fn default() -> Self {
 		Self {
-			mouse: false,
+			mouse: true,
 			mouse_scroll_lines: DEFAULT_MOUSE_SCROLL_LINES,
 		}
 	}
@@ -58,9 +59,14 @@ mod tests {
 	}
 
 	#[test]
+	fn test_mouse_on_by_default() {
+		assert!(Config::default().mouse);
+	}
+
+	#[test]
 	fn test_partial() {
-		let config = Config::parse("(mouse: true)").unwrap();
-		assert!(config.mouse);
+		let config = Config::parse("(mouse: false)").unwrap();
+		assert!(!config.mouse);
 		assert_eq!(
 			config.mouse_scroll_lines,
 			DEFAULT_MOUSE_SCROLL_LINES
@@ -70,9 +76,9 @@ mod tests {
 	#[test]
 	fn test_full() {
 		let config =
-			Config::parse("(mouse: true, mouse_scroll_lines: 5)")
+			Config::parse("(mouse: false, mouse_scroll_lines: 5)")
 				.unwrap();
-		assert!(config.mouse);
+		assert!(!config.mouse);
 		assert_eq!(config.mouse_scroll_lines, 5);
 	}
 

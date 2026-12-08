@@ -1,6 +1,6 @@
 //! mouse wheel and click support.
 //!
-//! when turned on in `config.ron`, gitui asks the terminal for mouse
+//! on by default (turn off with `mouse: false` in `config.ron`). gitui asks the terminal for mouse
 //! events, so the wheel moves the view instead of the terminal sending
 //! arrow keys, and a left click can select an item. the down side: normal text select in the terminal then
 //! needs shift+drag.
@@ -20,7 +20,7 @@ use std::{
 	sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-static ENABLED: AtomicBool = AtomicBool::new(false);
+static ENABLED: AtomicBool = AtomicBool::new(true);
 static SCROLL_LINES: AtomicUsize = AtomicUsize::new(3);
 
 /// store the mouse settings. call once at start.
