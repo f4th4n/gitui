@@ -1,4 +1,4 @@
-# gitui with mouse
+# GitUI With Mouse
 
 A fork of [gitui](https://github.com/gitui-org/gitui) with mouse support.
 
