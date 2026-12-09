@@ -10,6 +10,7 @@ use crate::{
 	options::SharedOptions,
 	queue::{InternalEvent, Queue, StackablePopupOpen},
 	strings,
+	ui::split_constraints,
 };
 use anyhow::Result;
 use asyncgit::{
@@ -18,7 +19,7 @@ use asyncgit::{
 };
 use crossterm::event::Event;
 use ratatui::{
-	layout::{Constraint, Direction, Layout, Rect},
+	layout::{Direction, Layout, Rect},
 	widgets::Clear,
 	Frame,
 };
@@ -68,21 +69,9 @@ pub struct InspectCommitPopup {
 impl DrawableComponent for InspectCommitPopup {
 	fn draw(&self, f: &mut Frame, rect: Rect) -> Result<()> {
 		if self.is_visible() {
-			let percentages = if self.diff.focused() {
-				(0, 100)
-			} else {
-				(50, 50)
-			};
-
 			let chunks = Layout::default()
 				.direction(Direction::Horizontal)
-				.constraints(
-					[
-						Constraint::Percentage(percentages.0),
-						Constraint::Percentage(percentages.1),
-					]
-					.as_ref(),
-				)
+				.constraints(split_constraints(self.diff.focused()))
 				.split(rect);
 
 			f.render_widget(Clear, rect);

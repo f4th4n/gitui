@@ -12,7 +12,7 @@ use crate::{
 	options::SharedOptions,
 	queue::{Action, InternalEvent, NeedsUpdate, Queue, ResetItem},
 	strings, try_or_popup,
-	ui::style::Theme,
+	ui::{split_constraints, style::Theme},
 };
 use anyhow::Result;
 use asyncgit::{
@@ -38,26 +38,6 @@ enum Focus {
 	WorkDir,
 	Diff,
 	Stage,
-}
-
-/// Width of the file panes (unstaged + staged) in percent
-const FILES_WIDTH_PERCENT: u16 = 30;
-/// Width of the diff pane in percent
-const DIFF_WIDTH_PERCENT: u16 = 70;
-
-/// Split between file panes and diff pane.
-/// When the diff has focus it takes the full width.
-const fn status_split_constraints(
-	focus_on_diff: bool,
-) -> [Constraint; 2] {
-	if focus_on_diff {
-		[Constraint::Percentage(0), Constraint::Percentage(100)]
-	} else {
-		[
-			Constraint::Percentage(FILES_WIDTH_PERCENT),
-			Constraint::Percentage(DIFF_WIDTH_PERCENT),
-		]
-	}
 }
 
 /// focus can toggle between workdir and stage
@@ -125,9 +105,7 @@ impl DrawableComponent for Status {
 
 		let chunks = Layout::default()
 			.direction(Direction::Horizontal)
-			.constraints(status_split_constraints(
-				self.focus == Focus::Diff,
-			))
+			.constraints(split_constraints(self.focus == Focus::Diff))
 			.split(rects[0]);
 
 		let left_chunks = Layout::default()
@@ -1017,7 +995,7 @@ mod tests {
 	fn split_widths(focus_on_diff: bool, width: u16) -> (u16, u16) {
 		let chunks = Layout::default()
 			.direction(Direction::Horizontal)
-			.constraints(status_split_constraints(focus_on_diff))
+			.constraints(split_constraints(focus_on_diff))
 			.split(Rect::new(0, 0, width, 10));
 		(chunks[0].width, chunks[1].width)
 	}

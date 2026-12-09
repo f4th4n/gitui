@@ -16,6 +16,24 @@ pub use syntax_text::{AsyncSyntaxJob, SyntaxText};
 
 use crate::keys::{key_match, SharedKeyConfig};
 
+/// Width of the left pane in percent. The diff pane gets the rest.
+/// Used by the Status tab and the Inspect commit popup.
+pub const LEFT_PANE_WIDTH_PERCENT: u16 = 30;
+
+/// Left and right split. The diff takes the full width when focused.
+pub const fn split_constraints(
+	focus_on_diff: bool,
+) -> [Constraint; 2] {
+	if focus_on_diff {
+		[Constraint::Percentage(0), Constraint::Percentage(100)]
+	} else {
+		[
+			Constraint::Percentage(LEFT_PANE_WIDTH_PERCENT),
+			Constraint::Percentage(100 - LEFT_PANE_WIDTH_PERCENT),
+		]
+	}
+}
+
 /// return the scroll position (line) necessary to have the `selection` in view if it is not already
 pub const fn calc_scroll_top(
 	current_top: usize,
